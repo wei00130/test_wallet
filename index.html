@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>極簡定位記帳</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Google Fonts: Noto Sans TC 與 Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 載入 Font Awesome 圖示 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'Noto Sans TC', 'sans-serif'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#ecfdf5',
+                            100: '#d1fae5',
+                            500: '#10b981',
+                            600: '#059669',
+                            700: '#047857',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 避免手機端點擊按鈕產生反藍選取或延遲 */
+        * {
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        /* 自訂捲軸美化 */
+        ::-webkit-scrollbar {
+            width: 4px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+        /* 數字鍵盤按下回饋 */
+        .keypad-btn:active {
+            transform: scale(0.94);
+            background-color: #e2e8f0;
+        }
+        /* Toast 動畫 */
+        @keyframes slideDownFade {
+            0% { transform: translate(-50%, -20px); opacity: 0; }
+            15% { transform: translate(-50%, 0); opacity: 1; }
+            85% { transform: translate(-50%, 0); opacity: 1; }
+            100% { transform: translate(-50%, -20px); opacity: 0; }
+        }
+        .toast-animate {
+            animation: slideDownFade 2.6s ease-in-out forwards;
+        }
+        /* 金額游標閃爍 */
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+        .cursor-blink {
+            animation: blink 1s infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased min-h-screen flex items-center justify-center sm:p-4">
+
+    <!-- 手機框架容器（在電腦上置中顯示如 App 卡片，手機上全螢幕） -->
+    <div class="w-full max-w-md h-[100dvh] sm:h-[820px] sm:max-h-[95vh] bg-white sm:rounded-[2rem] shadow-2xl flex flex-col overflow-hidden relative border border-slate-200/60">
+
+        <!-- Toast 通知容器 -->
+        <div id="toast-container" class="fixed sm:absolute top-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none hidden">
+            <div id="toast-content" class="bg-slate-800/95 backdrop-blur-sm text-white px-5 py-2.5 rounded-full shadow-lg flex items-center gap-2 text-sm font-medium whitespace-nowrap">
+                <i id="toast-icon" class="fa-solid fa-circle-check text-emerald-400"></i>
+                <span id="toast-text">已記錄</span>
+            </div>
+        </div>
+
+        <!-- 頂部狀態列：即時時間與定位狀態 -->
+        <header class="px-5 pt-4 pb-2 flex items-center justify-between bg-white shrink-0 border-b border-slate-50">
+            <!-- 定位狀態按鈕（點擊可手動重新定位） -->
+            <button id="location-status-btn" onclick="refreshLocation(true)" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 active:scale-95 transition text-xs font-medium text-slate-600 max-w-[65%] truncate">
+                <span id="loc-dot" class="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                <span id="loc-text" class="truncate">正在取得位置...</span>
+            </button>
+            <!-- 即時時間顯示 -->
+            <div id="live-clock" class="text-xs font-mono font-medium text-slate-400 tabular-nums">
+                --:--:--
+            </div>
+        </header>
+
+        <!-- 主內容區塊 -->
+        <main class="flex-1 overflow-hidden relative">
+
+            <!-- ================= 畫面 1：快速輸入（首頁） ================= -->
+            <section id="view-input" class="h-full flex flex-col justify-between px-4 pb-4 pt-2">
+                <!-- 金額顯示區 -->
+                <div class="flex-1 flex flex-col items-center justify-center min-h-[140px] px-2">
+                    <div class="text-xs font-medium text-slate-400 mb-2 tracking-wider uppercase">輸入消費金額</div>
+                    <div class="flex items-baseline justify-center w-full overflow-hidden">
+                        <span class="text-3xl font-semibold text-slate-400 mr-1.5 select-none">$</span>
+                        <span id="amount-display" class="text-6xl sm:text-7xl font-bold tracking-tight text-slate-900 tabular-nums break-all text-center leading-none">0</span>
+                        <span class="w-1 h-12 sm:h-14 bg-emerald-500 rounded-full ml-1 cursor-blink opacity-80"></span>
+                    </div>
+                    <p id="location-detail-preview" class="mt-4 text-xs text-slate-400 flex items-center gap-1.5 max-w-full truncate px-4 h-5">
+                        <i class="fa-solid fa-location-dot text-slate-300"></i>
+                        <span id="loc-preview-text" class="truncate">等待 GPS 訊號...</span>
+                    </p>
+                </div>
+
+                <!-- 數字鍵盤區 -->
+                <div class="w-full max-w-sm mx-auto shrink-0 space-y-3">
+                    <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
+                        <button onclick="inputDigit('1')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">1</button>
+                        <button onclick="inputDigit('2')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">2</button>
+                        <button onclick="inputDigit('3')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">3</button>
+
+                        <button onclick="inputDigit('4')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">4</button>
+                        <button onclick="inputDigit('5')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">5</button>
+                        <button onclick="inputDigit('6')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">6</button>
+
+                        <button onclick="inputDigit('7')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">7</button>
+                        <button onclick="inputDigit('8')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">8</button>
+                        <button onclick="inputDigit('9')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">9</button>
+
+                        <button onclick="inputDigit('.')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-bold text-slate-800 transition shadow-sm border border-slate-100">.</button>
+                        <button onclick="inputDigit('0')" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-50 hover:bg-slate-100 text-2xl font-semibold text-slate-800 transition shadow-sm border border-slate-100">0</button>
+                        <button onclick="deleteDigit()" oncontextmenu="clearAmount(); return false;" title="短按退格，長按或雙擊清除" class="keypad-btn h-14 sm:h-16 rounded-2xl bg-slate-100 hover:bg-slate-200 text-xl text-slate-600 transition shadow-sm border border-slate-200/70 flex items-center justify-center">
+                            <i class="fa-solid fa-delete-left"></i>
+                        </button>
+                    </div>
+
+                    <!-- 確認輸入與清除列 -->
+                    <div class="flex gap-2.5 pt-1">
+                        <button onclick="clearAmount()" class="w-16 h-14 sm:h-16 rounded-2xl bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-500 font-semibold text-sm transition active:scale-95 flex items-center justify-center shrink-0">
+                            C
+                        </button>
+                        <button id="submit-btn" onclick="handleConfirm()" class="flex-1 h-14 sm:h-16 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-bold text-lg shadow-lg shadow-emerald-600/25 transition flex items-center justify-center gap-2">
+                            <i id="submit-icon" class="fa-solid fa-check"></i>
+                            <span id="submit-text">確認輸入</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ================= 畫面 2：歷史紀錄 ================= -->
+            <section id="view-history" class="h-full flex flex-col hidden bg-slate-50/50">
+                <!-- 統計卡片 -->
+                <div class="p-4 grid grid-cols-2 gap-3 shrink-0 bg-white border-b border-slate-100">
+                    <div class="bg-emerald-50 border border-emerald-100 rounded-2xl p-3.5">
+                        <div class="text-xs text-emerald-700 font-medium mb-1">今日總計</div>
+                        <div class="text-xl font-bold text-emerald-900 tabular-nums truncate" id="stat-today">$0</div>
+                    </div>
+                    <div class="bg-slate-800 rounded-2xl p-3.5">
+                        <div class="text-xs text-slate-300 font-medium mb-1">累積總消費</div>
+                        <div class="text-xl font-bold text-white tabular-nums truncate" id="stat-total">$0</div>
+                    </div>
+                </div>
+
+                <!-- 工具列：紀錄筆數與操作按鈕 -->
+                <div class="px-4 py-2.5 flex items-center justify-between bg-white/80 backdrop-blur-sm border-b border-slate-100 shrink-0">
+                    <span class="text-xs font-medium text-slate-500">
+                        共 <strong id="record-count" class="text-slate-800">0</strong> 筆紀錄
+                    </span>
+                    <div class="flex items-center gap-2">
+                        <button onclick="exportCSV()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 text-slate-600 text-xs font-medium transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-file-csv"></i>
+                            匯出 CSV
+                        </button>
+                        <button onclick="openClearAllModal()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs font-medium transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-trash-can"></i>
+                            清空
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 紀錄清單滾動區 -->
+                <div id="records-list" class="flex-1 overflow-y-auto p-4 space-y-2.5">
+                    <!-- 由 JavaScript 動態渲染 -->
+                </div>
+            </section>
+
+        </main>
+
+        <!-- 底部導覽切換列 -->
+        <nav class="bg-white border-t border-slate-200/80 px-4 py-2 flex items-center gap-2 shrink-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <button id="tab-input" onclick="switchTab('input')" class="flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-emerald-600 bg-emerald-50/80 font-semibold text-xs transition">
+                <i class="fa-solid fa-calculator text-base"></i>
+                <span>記帳</span>
+            </button>
+            <button id="tab-history" onclick="switchTab('history')" class="flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-600 font-medium text-xs transition relative">
+                <i class="fa-solid fa-clock-rotate-left text-base"></i>
+                <span>紀錄</span>
+                <span id="nav-badge" class="hidden absolute top-1.5 right-[28%] w-2 h-2 rounded-full bg-emerald-500"></span>
+            </button>
+        </nav>
+
+        <!-- 自訂確認刪除/清空視窗 (不使用 alert/confirm) -->
+        <div id="confirm-modal" class="fixed sm:absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-6 hidden">
+            <div class="bg-white rounded-3xl p-6 w-full max-w-xs shadow-2xl transform transition-all">
+                <div class="w-12 h-12 rounded-2xl bg-rose-50 text-rose-500 flex items-center justify-center text-xl mx-auto mb-4">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <h3 id="modal-title" class="text-lg font-bold text-slate-900 text-center mb-2">確認刪除？</h3>
+                <p id="modal-desc" class="text-sm text-slate-500 text-center mb-6">此動作無法復原，確定要刪除所有紀錄嗎？</p>
+                <div class="flex gap-3">
+                    <button onclick="closeModal()" class="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm transition">
+                        取消
+                    </button>
+                    <button id="modal-confirm-btn" class="flex-1 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold text-sm transition">
+                        確定刪除
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        /**
+         * ==========================================
+         * 狀態管理與常數設定
+         * ==========================================
+         */
+        const STORAGE_KEY = 'minimal_geo_expenses_v1';
+        let currentAmount = '0';
+        let isSubmitting = false;
+        let expenses = [];
+
+        // 目前快取的定位資訊
+        let currentLocation = {
+            lat: null,
+            lng: null,
+            address: null,
+            status: 'loading' // 'loading' | 'success' | 'error'
+        };
+
+        /**
+         * 初始化應用程式
+         */
+        function initApp() {
+            loadExpenses();
+            startLiveClock();
+            refreshLocation(false);
+            setupKeyboardListeners();
+            renderRecords();
+        }
+
+        /**
+         * 從 localStorage 載入紀錄
+         */
+        function loadExpenses() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                expenses = raw ? JSON.parse(raw) : [];
+                if (!Array.isArray(expenses)) expenses = [];
+            } catch (e) {
+                console.error('讀取 localStorage 失敗:', e);
+                expenses = [];
+            }
+        }
+
+        /**
+         * 儲存紀錄至 localStorage
+         */
+        function saveExpenses() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
+            } catch (e) {
+                console.error('寫入 localStorage 失敗:', e);
+                showToast('儲存失敗，空間可能已滿', 'error');
+            }
+        }
+
+        /**
+         * 即時時鐘
+         */
+        function startLiveClock() {
+            const clockEl = document.getElementById('live-clock');
+            const update = () => {
+                const now = new Date();
+                const hh = String(now.getHours()).padStart(2, '0');
+                const mm = String(now.getMinutes()).padStart(2, '0');
+                const ss = String(now.getSeconds()).padStart(2, '0');
+                clockEl.textContent = `${hh}:${mm}:${ss}`;
+            };
+            update();
+            setInterval(update, 1000);
+        }
+
+        /**
+         * 格式化日期時間為 YYYY-MM-DD HH:mm:ss
+         */
+        function formatDateTime(dateObj) {
+            const y = dateObj.getFullYear();
+            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const d = String(dateObj.getDate()).padStart(2, '0');
+            const hh = String(dateObj.getHours()).padStart(2, '0');
+            const mm = String(dateObj.getMinutes()).padStart(2, '0');
+            const ss = String(dateObj.getSeconds()).padStart(2, '0');
+            return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+        }
+
+        /**
+         * ==========================================
+         * 定位與反向地理編碼
+         * ==========================================
+         */
+        function updateLocationUI(status, badgeText, detailText) {
+            const dot = document.getElementById('loc-dot');
+            const text = document.getElementById('loc-text');
+            const preview = document.getElementById('loc-preview-text');
+
+            text.textContent = badgeText;
+            if (detailText !== undefined) {
+                preview.textContent = detailText;
+            }
+
+            dot.className = 'w-2 h-2 rounded-full shrink-0 ';
+            if (status === 'loading') {
+                dot.className += 'bg-amber-400 animate-pulse';
+            } else if (status === 'success') {
+                dot.className += 'bg-emerald-500';
+            } else {
+                dot.className += 'bg-rose-400';
+            }
+        }
+
+        /**
+         * 呼叫瀏覽器 Geolocation API 取得經緯度
+         */
+        function getPositionPromise(timeoutMs = 8000) {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('瀏覽器不支援定位'));
+                    return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => resolve(pos.coords),
+                    (err) => reject(err),
+                    {
+                        enableHighAccuracy: true,
+                        timeout: timeoutMs,
+                        maximumAge: 30000 // 允許使用 30 秒內的快取定位以加快速度
+                    }
+                );
+            });
+        }
+
+        /**
+         * 使用 OpenStreetMap Nominatim API 反向地理編碼
+         */
+        async function reverseGeocode(lat, lng) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
+            try {
+                const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=zh-TW`;
+                const res = await fetch(url, { signal: controller.signal });
+                clearTimeout(timer);
+                if (!res.ok) throw new Error('地理編碼回應錯誤');
+                const data = await res.json();
+
+                // 組合簡短好讀的地址
+                const addr = data.address || {};
+                const parts = [
+                    addr.city || addr.county || addr.state || '',
+                    addr.suburb || addr.town || addr.district || '',
+                    addr.road || addr.neighbourhood || addr.pedestrian || '',
+                    addr.house_number || ''
+                ].filter(Boolean);
+
+                if (parts.length > 0) {
+                    return parts.join('');
+                }
+                // 若無細部欄位，取 display_name 前兩段
+                if (data.display_name) {
+                    return data.display_name.split(',').slice(0, 2).join(', ');
+                }
+                return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            } catch (e) {
+                clearTimeout(timer);
+                // 失敗時回傳經緯度
+                return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            }
+        }
+
+        /**
+         * 更新目前位置狀態
+         */
+        async function refreshLocation(showFeedback = false) {
+            currentLocation.status = 'loading';
+            updateLocationUI('loading', '正在取得位置...', '等待 GPS 訊號...');
+
+            try {
+                const coords = await getPositionPromise(8000);
+                currentLocation.lat = coords.latitude;
+                currentLocation.lng = coords.longitude;
+                currentLocation.status = 'success';
+
+                const shortCoord = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
+                updateLocationUI('success', '已定位', shortCoord);
+
+                // 背景解析地址名稱
+                const address = await reverseGeocode(coords.latitude, coords.longitude);
+                currentLocation.address = address;
+                updateLocationUI('success', '已定位', address);
+
+                if (showFeedback) {
+                    showToast('定位已更新', 'success');
+                }
+            } catch (err) {
+                currentLocation.lat = null;
+                currentLocation.lng = null;
+                currentLocation.address = null;
+                currentLocation.status = 'error';
+
+                let msg = '定位未開啟';
+                if (err.code === 1) msg = '未授權定位';
+                else if (err.code === 3) msg = '定位逾時';
+
+                updateLocationUI('error', msg, '點選左上角可重試定位');
+                if (showFeedback) {
+                    showToast(`無法取得位置 (${msg})`, 'error');
+                }
+            }
+        }
+
+        /**
+         * ==========================================
+         * 數字鍵盤操作邏輯
+         * ==========================================
+         */
+        function updateAmountDisplay() {
+            const displayEl = document.getElementById('amount-display');
+            // 格式化千分位但保留小數輸入狀態
+            let formatted = currentAmount;
+            if (currentAmount.includes('.')) {
+                const [intPart, decPart] = currentAmount.split('.');
+                formatted = `${Number(intPart || 0).toLocaleString('en-US')}.${decPart}`;
+            } else {
+                formatted = Number(currentAmount || 0).toLocaleString('en-US');
+            }
+            displayEl.textContent = formatted;
+
+            // 依字數動態微調字體大小
+            const len = formatted.length;
+            if (len > 10) {
+                displayEl.className = 'text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 tabular-nums break-all text-center leading-none';
+            } else if (len > 7) {
+                displayEl.className = 'text-5xl sm:text-6xl font-bold tracking-tight text-slate-900 tabular-nums break-all text-center leading-none';
+            } else {
+                displayEl.className = 'text-6xl sm:text-7xl font-bold tracking-tight text-slate-900 tabular-nums break-all text-center leading-none';
+            }
+        }
+
+        function inputDigit(char) {
+            if (isSubmitting) return;
+            // 限制最大長度
+            if (currentAmount.replace('.', '').length >= 9) return;
+
+            if (char === '.') {
+                if (currentAmount.includes('.')) return;
+                currentAmount += '.';
+            } else {
+                if (currentAmount === '0') {
+                    currentAmount = char;
+                } else {
+                    // 限制小數點後最多兩位
+                    if (currentAmount.includes('.') && currentAmount.split('.')[1].length >= 2) {
+                        return;
+                    }
+                    currentAmount += char;
+                }
+            }
+            updateAmountDisplay();
+        }
+
+        function deleteDigit() {
+            if (isSubmitting) return;
+            if (currentAmount.length <= 1) {
+                currentAmount = '0';
+            } else {
+                currentAmount = currentAmount.slice(0, -1);
+            }
+            updateAmountDisplay();
+        }
+
+        function clearAmount() {
+            if (isSubmitting) return;
+            currentAmount = '0';
+            updateAmountDisplay();
+        }
+
+        /**
+         * 支援電腦實體鍵盤輸入
+         */
+        function setupKeyboardListeners() {
+            document.addEventListener('keydown', (e) => {
+                // 只有在「記帳」畫面且沒有開啟 Modal 時才監聽
+                const isInputView = !document.getElementById('view-input').classList.contains('hidden');
+                const isModalOpen = !document.getElementById('confirm-modal').classList.contains('hidden');
+                if (!isInputView || isModalOpen) return;
+
+                if (e.key >= '0' && e.key <= '9') {
+                    inputDigit(e.key);
+                } else if (e.key === '.') {
+                    inputDigit('.');
+                } else if (e.key === 'Backspace') {
+                    deleteDigit();
+                } else if (e.key === 'Escape' || e.key.toLowerCase() === 'c') {
+                    clearAmount();
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleConfirm();
+                }
+            });
+        }
+
+        /**
+         * ==========================================
+         * 確認輸入與儲存邏輯
+         * ==========================================
+         */
+        async function handleConfirm() {
+            if (isSubmitting) return;
+            const amountValue = parseFloat(currentAmount);
+
+            if (isNaN(amountValue) || amountValue <= 0) {
+                showToast('請先輸入大於 0 的金額', 'error');
+                return;
+            }
+
+            isSubmitting = true;
+            const submitBtn = document.getElementById('submit-btn');
+            const submitIcon = document.getElementById('submit-icon');
+            const submitText = document.getElementById('submit-text');
+
+            // 切換按鈕為處理中狀態
+            submitBtn.classList.add('opacity-80', 'cursor-wait');
+            submitIcon.className = 'fa-solid fa-circle-notch fa-spin';
+            submitText.textContent = '定位記錄中...';
+
+            const now = new Date();
+            const timestampStr = formatDateTime(now);
+            let lat = currentLocation.lat;
+            let lng = currentLocation.lng;
+            let locationName = currentLocation.address;
+
+            // 若目前尚未取得定位，嘗試快速抓取一次
+            if (lat === null || lng === null) {
+                try {
+                    const coords = await getPositionPromise(4500);
+                    lat = coords.latitude;
+                    lng = coords.longitude;
+                    locationName = await reverseGeocode(lat, lng);
+                    // 順便更新全域快取
+                    currentLocation = { lat, lng, address: locationName, status: 'success' };
+                    updateLocationUI('success', '已定位', locationName);
+                } catch (err) {
+                    locationName = '無法取得定位';
+                }
+            } else if (!locationName) {
+                locationName = await reverseGeocode(lat, lng);
+                currentLocation.address = locationName;
+            }
+
+            // 建立紀錄物件
+            const newRecord = {
+                id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+                amount: amountValue,
+                timestamp: timestampStr,
+                isoDate: now.toISOString(),
+                lat: lat,
+                lng: lng,
+                location: locationName || '無法取得定位'
+            };
+
+            // 插入最前面（由新到舊）
+            expenses.unshift(newRecord);
+            saveExpenses();
+            renderRecords();
+
+            // 顯示成功提示並清空金額
+            const formattedAmt = amountValue.toLocaleString('en-US');
+            showToast(`已記錄 $${formattedAmt}`, 'success');
+            currentAmount = '0';
+            updateAmountDisplay();
+
+            // 顯示底部紀錄頁籤小圓點提示
+            document.getElementById('nav-badge').classList.remove('hidden');
+
+            // 恢復按鈕狀態
+            submitBtn.classList.remove('opacity-80', 'cursor-wait');
+            submitIcon.className = 'fa-solid fa-check';
+            submitText.textContent = '確認輸入';
+            isSubmitting = false;
+        }
+
+        /**
+         * ==========================================
+         * 畫面切換與紀錄列表渲染
+         * ==========================================
+         */
+        function switchTab(tab) {
+            const viewInput = document.getElementById('view-input');
+            const viewHistory = document.getElementById('view-history');
+            const tabInput = document.getElementById('tab-input');
+            const tabHistory = document.getElementById('tab-history');
+
+            if (tab === 'input') {
+                viewInput.classList.remove('hidden');
+                viewHistory.classList.add('hidden');
+                tabInput.className = 'flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-emerald-600 bg-emerald-50/80 font-semibold text-xs transition';
+                tabHistory.className = 'flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-600 font-medium text-xs transition relative';
+            } else {
+                viewInput.classList.add('hidden');
+                viewHistory.classList.remove('hidden');
+                tabHistory.className = 'flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-emerald-600 bg-emerald-50/80 font-semibold text-xs transition relative';
+                tabInput.className = 'flex-1 py-2.5 rounded-xl flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-600 font-medium text-xs transition';
+                document.getElementById('nav-badge').classList.add('hidden');
+                renderRecords();
+            }
+        }
+
+        function renderRecords() {
+            const listEl = document.getElementById('records-list');
+            const statTodayEl = document.getElementById('stat-today');
+            const statTotalEl = document.getElementById('stat-total');
+            const countEl = document.getElementById('record-count');
+
+            // 計算今日與總計
+            const todayStr = formatDateTime(new Date()).slice(0, 10); // YYYY-MM-DD
+            let todaySum = 0;
+            let totalSum = 0;
+
+            expenses.forEach(item => {
+                const amt = Number(item.amount) || 0;
+                totalSum += amt;
+                if (item.timestamp && item.timestamp.startsWith(todayStr)) {
+                    todaySum += amt;
+                }
+            });
+
+            statTodayEl.textContent = `$${todaySum.toLocaleString('en-US')}`;
+            statTotalEl.textContent = `$${totalSum.toLocaleString('en-US')}`;
+            countEl.textContent = expenses.length;
+
+            // 空狀態處理
+            if (expenses.length === 0) {
+                listEl.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-slate-400 py-16">
+                        <div class="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-2xl mb-3">
+                            <i class="fa-regular fa-clipboard"></i>
+                        </div>
+                        <p class="text-sm font-medium text-slate-500">目前還沒有消費紀錄</p>
+                        <p class="text-xs text-slate-400 mt-1">回到「記帳」頁面快速記一筆吧</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // 渲染清單卡片
+            listEl.innerHTML = expenses.map(item => {
+                const hasCoord = item.lat !== null && item.lng !== null && item.lat !== undefined;
+                const mapsUrl = hasCoord ? `https://www.google.com/maps?q=${item.lat},${item.lng}` : '#';
+                const locationHtml = hasCoord
+                    ? `<a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-lg transition max-w-full">
+                            <i class="fa-solid fa-location-dot shrink-0"></i>
+                            <span class="truncate">${escapeHtml(item.location)}</span>
+                            <i class="fa-solid fa-arrow-up-right-from-square text-[10px] opacity-60 shrink-0"></i>
+                       </a>`
+                    : `<span class="inline-flex items-center gap-1.5 text-xs text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg">
+                            <i class="fa-solid fa-location-dot-slash shrink-0"></i>
+                            <span>${escapeHtml(item.location || '無法取得定位')}</span>
+                       </span>`;
+
+                return `
+                    <div class="bg-white rounded-2xl p-3.5 border border-slate-100 shadow-sm flex items-start justify-between gap-3 group">
+                        <div class="min-w-0 flex-1 space-y-2">
+                            <div class="flex items-baseline gap-2.5">
+                                <span class="text-xl font-bold text-slate-900 tabular-nums">$${Number(item.amount).toLocaleString('en-US')}</span>
+                                <span class="text-xs font-mono text-slate-400">${escapeHtml(item.timestamp)}</span>
+                            </div>
+                            <div class="flex items-center">
+                                ${locationHtml}
+                            </div>
+                        </div>
+                        <button onclick="deleteSingleRecord('${item.id}')" title="刪除此筆紀錄" class="w-8 h-8 rounded-lg text-slate-300 hover:text-rose-500 hover:bg-rose-50 flex items-center justify-center transition shrink-0">
+                            <i class="fa-solid fa-trash-can text-sm"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function escapeHtml(str) {
+            if (!str) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        /**
+         * ==========================================
+         * 刪除與匯出 CSV 功能
+         * ==========================================
+         */
+        function deleteSingleRecord(id) {
+            expenses = expenses.filter(item => item.id !== id);
+            saveExpenses();
+            renderRecords();
+            showToast('已刪除該筆紀錄', 'success');
+        }
+
+        function openClearAllModal() {
+            if (expenses.length === 0) {
+                showToast('目前沒有可清空的紀錄', 'error');
+                return;
+            }
+            const modal = document.getElementById('confirm-modal');
+            const confirmBtn = document.getElementById('modal-confirm-btn');
+            confirmBtn.onclick = () => {
+                expenses = [];
+                saveExpenses();
+                renderRecords();
+                closeModal();
+                showToast('已清空所有紀錄', 'success');
+            };
+            modal.classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('confirm-modal').classList.add('hidden');
+        }
+
+        /**
+         * 匯出 CSV（含 UTF-8 BOM 確保 Excel 開啟中文不亂碼）
+         */
+        function exportCSV() {
+            if (expenses.length === 0) {
+                showToast('沒有可匯出的資料', 'error');
+                return;
+            }
+
+            const headers = ['日期時間', '金額', '定位地址/名稱', '緯度', '經度', 'Google Maps 連結'];
+            const rows = expenses.map(item => {
+                const lat = item.lat ?? '';
+                const lng = item.lng ?? '';
+                const mapLink = (item.lat !== null && item.lng !== null) ? `https://www.google.com/maps?q=${item.lat},${item.lng}` : '';
+                // 處理 CSV 字串跳脫
+                const safeLoc = `"${String(item.location || '').replace(/"/g, '""')}"`;
+                return [item.timestamp, item.amount, safeLoc, lat, lng, mapLink].join(',');
+            });
+
+            // 加上 \uFEFF UTF-8 BOM
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+
+            const link = document.createElement('a');
+            const dateStr = formatDateTime(new Date()).slice(0, 10);
+            link.href = url;
+            link.download = `極簡定位記帳_${dateStr}.csv`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+
+            showToast('已匯出 CSV 檔案', 'success');
+        }
+
+        /**
+         * 顯示 Toast 訊息提示
+         */
+        let toastTimer = null;
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const textEl = document.getElementById('toast-text');
+            const iconEl = document.getElementById('toast-icon');
+
+            textEl.textContent = message;
+            if (type === 'error') {
+                iconEl.className = 'fa-solid fa-circle-exclamation text-rose-400';
+            } else {
+                iconEl.className = 'fa-solid fa-circle-check text-emerald-400';
+            }
+
+            container.classList.remove('hidden', 'toast-animate');
+            void container.offsetWidth; // 觸發重繪以重新播放動畫
+            container.classList.add('toast-animate');
+
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                container.classList.add('hidden');
+            }, 2600);
+        }
+
+        // 啟動 App
+        window.addEventListener('DOMContentLoaded', initApp);
+    </script>
+</body>
+</html>
